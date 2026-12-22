@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
+      - run: dotnet restore
+      - run: dotnet build --no-restore -c Release -warnaserror
+      - run: dotnet test --no-build -c Release
+      - name: Pico W firmware and emulator tests
+        working-directory: pico
+        run: python3 -m unittest -v
+
+  docker-smoke:
+    # Builds the image, starts it with MariaDB and runs real test sequences through the HTTP API.
+    runs-on: ubuntu-latest
+    needs: build-and-test
+    steps:
+      - uses: actions/checkout@v5
+      - run: docker compose up --build --detach --wait --wait-timeout 180
+      - name: Run sequences and check the MES stored them
+        run: |
+          set -euo pipefail
+          for i in $(seq 1 30); do curl -fs localhost:8080/api/health && break || sleep 2; done
+          curl -fs localhost:8080/api/health | grep -q '"store":"MariaDB"'
+          curl -fs -X POST 'localhost:8080/api/station/slots/1/run?stage=PCBA&fault=None' | tee /dev/stderr | grep -q '"outcome":"Passed"'
+          curl -fs -X POST 'localhost:8080/api/station/slots/1/run?stage=EOL&fault=None' | tee /dev/stderr | grep -q '"outcome":"Passed"'
+          curl -fs -X POST 'localhost:8080/api/station/slots/2/run?stage=EOL&fault=FilterLossy' | tee /dev/stderr | grep -q '"failureCode":"4104"'
+          # Slot 1 measures its rails through the emulated Pico W, so this fault must come back through it
+          curl -fs -X POST 'localhost:8080/api/station/slots/1/run?stage=PCBA&fault=LowRail1V8' | tee /dev/stderr | grep -q '"failureCode":"4003"'
+          docker compose exec -T station sh -c 'cat /data/Reports/*_slot1_*' | grep -q 'Pico W,fw 1.0,emulated'
+          curl -fs localhost:8080/api/mes/yield | tee /dev/stderr | grep -q '"stage":"EOL"'
+          curl -fs localhost:8080/api/mes/pareto | tee /dev/stderr | grep -q 'Filter insertion loss too high'
+      - if: failure()
+        run: docker compose logs
+      - if: always()
+        run: docker compose down --volumes

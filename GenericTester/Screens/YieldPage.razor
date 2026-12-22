@@ -1,0 +1,121 @@
+@page "/yield"
+@implements IDisposable
+@inject IMesStore Store
+
+<PageTitle>Yield</PageTitle>
+
+<section class="panel">
+    <h3>Yield by station, stage and day <span class="hint">from the MES (@Store.Kind): view v_station_yield</span></h3>
+    @if (error.Length > 0)
+    {
+        <p class="failure">@error</p>
+    }
+    else if (yield.Count == 0)
+    {
+        <p class="hint">No results yet. Run some tests on the Station page.</p>
+    }
+    else
+    {
+        <table class="grid">
+            <thead><tr><th>Day</th><th>Station</th><th>Stage</th><th class="num">Tested</th><th class="num">Passed</th><th class="num">Yield</th><th></th><th class="num">Avg cycle</th></tr></thead>
+            <tbody>
+                @foreach (var row in yield)
+                {
+                    <tr>
+                        <td>@row.Day.ToString("yyyy-MM-dd")</td>
+                        <td>@row.StationId</td>
+                        <td>@row.Stage</td>
+                        <td class="num">@row.Tested</td>
+                        <td class="num">@row.Passed</td>
+                        <td class="num">@row.YieldPct.ToString("0.0")%</td>
+                        <td class="barcell"><div class="bar good" style="width:@(Pct(row.YieldPct))%"></div></td>
+                        <td class="num">@row.AvgCycleSeconds.ToString("0.0") s</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    }
+</section>
+
+<section class="panel">
+    <h3>Defect Pareto <span class="hint">most common failure first: view v_defect_pareto</span></h3>
+    @if (pareto.Count == 0)
+    {
+        <p class="hint">No failures recorded.</p>
+    }
+    else
+    {
+        <table class="grid">
+            <thead><tr><th>Stage</th><th>Code</th><th>Description</th><th class="num">Fails</th><th></th></tr></thead>
+            <tbody>
+                @foreach (var row in pareto)
+                {
+                    <tr>
+                        <td>@row.Stage</td>
+                        <td>@row.FailureCode</td>
+                        <td>@row.Description</td>
+                        <td class="num">@row.Fails</td>
+                        <td class="barcell"><div class="bar bad" style="width:@(Pct(100.0 * row.Fails / pareto[0].Fails))%"></div></td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    }
+</section>
+
+<section class="panel">
+    <h3>Latest results</h3>
+    <table class="grid">
+        <thead><tr><th>Tested (UTC)</th><th>Slot</th><th>Stage</th><th>Serial</th><th>Product</th><th>Operator</th><th>Result</th><th class="num">Centre MHz</th><th class="num">Loss dB</th><th class="num">Cycle</th></tr></thead>
+        <tbody>
+            @foreach (var r in recent)
+            {
+                <tr>
+                    <td>@r.TestedAtUtc.ToString("yyyy-MM-dd HH:mm:ss")</td>
+                    <td>@r.Slot</td>
+                    <td>@r.Stage</td>
+                    <td>@(r.SerialNumber.Length > 0 ? r.SerialNumber : "-")</td>
+                    <td>@r.ProductCode</td>
+                    <td>@r.Operator</td>
+                    <td class="@(r.Passed ? "ok" : "bad")">@(r.Passed ? "Pass" : "Fail " + r.FailureCode)</td>
+                    <td class="num">@(r.CenterFrequencyMHz?.ToString("0.0") ?? "-")</td>
+                    <td class="num">@(r.InsertionLossDb?.ToString("0.00") ?? "-")</td>
+                    <td class="num">@((r.CycleTimeMs / 1000.0).ToString("0.0")) s</td>
+                </tr>
+            }
+        </tbody>
+    </table>
+</section>
+
+@code {
+    IReadOnlyList<YieldRow> yield = Array.Empty<YieldRow>();
+    IReadOnlyList<ParetoRow> pareto = Array.Empty<ParetoRow>();
+    IReadOnlyList<RunReport> recent = Array.Empty<RunReport>();
+    string error = "";
+    Timer? refresh;
+
+    static string Pct(double value) => Math.Clamp(value, 0, 100).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture);
+
+    protected override void OnInitialized()
+    {
+        Load();
+        refresh = new Timer(_ => InvokeAsync(() => { Load(); StateHasChanged(); }), null, 3000, 3000);
+    }
+
+    void Load()
+    {
+        try
+        {
+            yield = Store.GetYield();
+            pareto = Store.GetPareto();
+            recent = Store.GetRecent(15);
+            error = "";
+        }
+        catch (Exception ex) when (ex is System.Data.Common.DbException or InvalidOperationException)
+        {
+            error = "The MES database can't be reached: " + ex.Message;
+        }
+    }
+
+    public void Dispose() => refresh?.Dispose();
+}

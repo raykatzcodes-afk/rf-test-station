@@ -1,0 +1,168 @@
+@page "/bench"
+@* Bench page: drive each slot's instruments by hand to check wiring and drivers before running tests. *@
+@implements IDisposable
+@inject Instruments.Interfaces.ISlotRack Rack
+@inject StationState Station
+@inject IStationConfig Config
+
+<PageTitle>Bench</PageTitle>
+
+<p class="hint">
+    These controls drive the slot's instruments directly, real or simulated. Use them to check ports and wiring.
+    They are locked while the slot is running a test.
+</p>
+
+<section class="slots">
+    @foreach (var bench in benches)
+    {
+        var instruments = Rack.BySlot[bench.Slot.SlotNumber];
+        bool locked = bench.Slot.Running || bench.Busy || bench.Slot.Live.Running;
+        <article class="slot">
+            <header>
+                <h2>Slot @bench.Slot.SlotNumber</h2>
+                <span class="hint">@bench.Drivers</span>
+            </header>
+
+            <div class="controls">
+                <button class="primary" @onclick="() => Run(bench, CheckAll)" disabled="@locked">Check instruments</button>
+            </div>
+
+            <h4>Power supply</h4>
+            <div class="controls">
+                <label class="inline">Volts <input type="number" min="0.8" max="5" step="0.1" @bind="bench.Volts" disabled="@locked" /></label>
+                <button @onclick="() => Run(bench, b => Output(b, true))" disabled="@locked">Output on</button>
+                <button @onclick="() => Run(bench, b => Output(b, false))" disabled="@locked">Output off</button>
+                <button @onclick="() => Run(bench, Measure)" disabled="@locked">Measure current</button>
+                <strong>@bench.Current</strong>
+            </div>
+
+            @if (bench.Slot.Live.Available)
+            {
+                <LiveView Feed="bench.Slot.Live" Locked="@(bench.Slot.Running || bench.Busy)" OnRunningChanged="Refresh" />
+            }
+
+            <h4>Switches <span class="hint">relays, or the Pico W's GP2 to GP9</span></h4>
+            <div class="controls">
+                @for (int i = 0; i < instruments.FixtureIo.SwitchCount; i++)
+                {
+                    int line = i;
+                    bool closed = bench.Switches.GetValueOrDefault(line);
+                    <button class="@(closed ? "on" : "")" @onclick="() => Run(bench, b => Switch(b, line, !closed))" disabled="@locked">
+                        @line: @(closed ? "on" : "off")
+                    </button>
+                }
+                <button @onclick="() => Run(bench, ReadSwitches)" disabled="@locked">Read back</button>
+            </div>
+
+            <h4>Voltage inputs <span class="hint">Pico W ADC0 to ADC2; simulated board has channel 0</span></h4>
+            <div class="controls">
+                @for (int i = 0; i < instruments.FixtureIo.AdcChannelCount; i++)
+                {
+                    int channel = i;
+                    <button @onclick="() => Run(bench, b => Adc(b, channel))" disabled="@locked">Read @channel</button>
+                }
+                <strong>@bench.Adc</strong>
+            </div>
+
+            <pre class="log short">@bench.Log</pre>
+        </article>
+    }
+</section>
+
+@code {
+    class Bench
+    {
+        public SlotState Slot = default!;
+        public string Drivers = "";
+        public double Volts { get; set; } = 3.3;
+        public string Current = "";
+        public string Adc = "";
+        public Dictionary<int, bool> Switches = new();
+        public System.Text.StringBuilder Log = new();
+        public bool Busy;
+    }
+
+    List<Bench> benches = new();
+
+    protected override void OnInitialized()
+    {
+        benches = Station.Slots.Where(s => s.Enabled).Select(s => new Bench
+        {
+            Slot = s,
+            Drivers = string.Join(", ", Config.RealInstruments(s.SlotNumber)
+                .Select(c => c.Device + ": " + c.Driver + " on " + c.Address)
+                .DefaultIfEmpty("all simulated")),
+        }).ToList();
+        foreach (var bench in benches) bench.Slot.Changed += Refresh;
+    }
+
+    void Refresh() => InvokeAsync(StateHasChanged);
+
+    /// <summary>Runs one instrument action off the UI thread and writes what happened to the slot's bench log.</summary>
+    async Task Run(Bench bench, Func<Bench, string> action)
+    {
+        if (bench.Slot.Running || bench.Busy || bench.Slot.Live.Running) return;
+        bench.Busy = true;
+        string line;
+        try
+        {
+            line = await Task.Run(() => action(bench));
+        }
+        catch (Exception ex) when (ex is Instruments.Transport.InstrumentException or ArgumentException or InvalidOperationException or IOException)
+        {
+            line = "ERROR: " + ex.Message;
+        }
+        bench.Log.Insert(0, DateTime.Now.ToString("HH:mm:ss") + "  " + line + "\n");
+        bench.Busy = false;
+    }
+
+    Instruments.Interfaces.ISlotInstruments At(Bench bench) => Rack.BySlot[bench.Slot.SlotNumber];
+
+    string CheckAll(Bench bench)
+    {
+        var instruments = At(bench);
+        bool passed = instruments.CheckInstruments();
+        return (passed ? "All instruments answered" : "NOT ALL INSTRUMENTS ANSWERED") + "\n" + instruments.InstrumentReport;
+    }
+
+    string Output(Bench bench, bool on)
+    {
+        var supply = At(bench).PowerSupply;
+        if (on) supply.SetVoltage(bench.Volts);
+        supply.SetOutput(on);
+        return on ? $"Output on at {bench.Volts:0.0##} V" : "Output off";
+    }
+
+    string Measure(Bench bench)
+    {
+        double current = At(bench).PowerSupply.MeasureCurrentMa();
+        bench.Current = current.ToString("0.000") + " mA";
+        return "Current " + bench.Current;
+    }
+
+    string Switch(Bench bench, int line, bool closed)
+    {
+        At(bench).FixtureIo.SetSwitch(line, closed);
+        bench.Switches[line] = closed;
+        return $"Switch {line} {(closed ? "on" : "off")}";
+    }
+
+    string ReadSwitches(Bench bench)
+    {
+        var board = At(bench).FixtureIo;
+        for (int line = 0; line < board.SwitchCount; line++) bench.Switches[line] = board.ReadSwitch(line);
+        return "Switches: " + string.Join(" ", bench.Switches.OrderBy(r => r.Key).Select(r => r.Key + "=" + (r.Value ? "on" : "off")));
+    }
+
+    string Adc(Bench bench, int channel)
+    {
+        double volts = At(bench).FixtureIo.ReadVolts(channel);
+        bench.Adc = $"ch {channel}: {volts:0.0000} V";
+        return "Voltage " + bench.Adc;
+    }
+
+    public void Dispose()
+    {
+        foreach (var bench in benches) bench.Slot.Changed -= Refresh;
+    }
+}

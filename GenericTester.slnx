@@ -1,0 +1,9 @@
+<Solution>
+  <Project Path="Contracts/Contracts.csproj" />
+  <Project Path="GenericTester/GenericTester.csproj" />
+  <Project Path="GenericTester.Tests/GenericTester.Tests.csproj" />
+  <Project Path="Instruments/Instruments.csproj" />
+  <Project Path="Labels/Labels.csproj" />
+  <Project Path="MesClient/MesClient.csproj" />
+  <Project Path="SecsGem/SecsGem.csproj" />
+</Solution>

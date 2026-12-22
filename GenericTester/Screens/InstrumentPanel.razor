@@ -1,0 +1,122 @@
+@* Which driver and COM port each slot's instruments use. Saving rebuilds the slots' instruments at once. *@
+@inject IStationConfig Config
+@inject Instruments.Interfaces.ISlotRack Rack
+@inject StationState Station
+
+<section class="panel">
+    <h3>Instruments <span class="hint">driver and port per instrument; the programmer, network analyzer and device are simulated only</span></h3>
+    <table class="grid">
+        <thead><tr><th>Slot</th><th>Instrument</th><th>Driver</th><th>COM port, or host:port</th></tr></thead>
+        <tbody>
+            @foreach (var row in rows)
+            {
+                string[] drivers = Instruments.InstrumentDrivers.For(row.Device);
+                <tr>
+                    <td>@row.Slot</td>
+                    <td>@row.Device</td>
+                    <td>
+                        @if (drivers.Length > 1)
+                        {
+                            <select @bind="row.Driver" disabled="@Busy">
+                                @foreach (string driver in drivers)
+                                {
+                                    <option value="@driver">@driver</option>
+                                }
+                            </select>
+                        }
+                        else
+                        {
+                            <span class="hint">Simulated</span>
+                        }
+                    </td>
+                    <td>
+                        @if (row.Driver != Instruments.InstrumentDrivers.Simulated)
+                        {
+                            <input @bind="row.Address" list="addresses-@row.Slot-@row.Device" maxlength="64" disabled="@Busy"
+                                   placeholder="@(row.Driver == Instruments.InstrumentDrivers.PicoW ? "COM4 or pico:5555" : "COM3")" />
+                            <datalist id="addresses-@row.Slot-@row.Device">
+                                @foreach (string address in ports)
+                                {
+                                    <option value="@address"></option>
+                                }
+                            </datalist>
+                        }
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </table>
+    <div class="form">
+        <button @onclick="Rescan" disabled="@Busy">Rescan</button>
+        <button class="primary" @onclick="Save" disabled="@Busy">Save and apply</button>
+        <span class="hint">COM ports: @(ports.Length > 0 ? string.Join(", ", ports) : "none")</span>
+    </div>
+    @if (message.Length > 0)
+    {
+        <p class="notice">@message</p>
+    }
+</section>
+
+@code {
+    class Row
+    {
+        public int Slot;
+        public string Device = "";
+        public string Driver { get; set; } = "";
+        public string Address { get; set; } = "";
+    }
+
+    List<Row> rows = new();
+    string[] ports = Array.Empty<string>();
+    string message = "";
+
+    bool Busy => Station.AnyRunning;
+
+    protected override void OnInitialized()
+    {
+        Rescan();
+        rows =
+        [
+            .. from slot in Station.Slots
+               let real = Config.RealInstruments(slot.SlotNumber)
+               from device in Instruments.InstrumentDevices.All
+               let saved = real.FirstOrDefault(r => r.Device == device)
+               select new Row { Slot = slot.SlotNumber, Device = device, Driver = saved?.Driver ?? Instruments.InstrumentDrivers.Simulated, Address = saved?.Address ?? "" }
+        ];
+    }
+
+    void Rescan() => ports = Instruments.Transport.SerialPortTransport.GetPortNames();
+
+    async Task Save()
+    {
+        foreach (var row in rows) row.Address = row.Address.Trim();
+        var real = rows.Where(r => r.Driver != Instruments.InstrumentDrivers.Simulated).ToList();
+        if (real.Any(r => r.Address.Length == 0))
+        {
+            message = "Not saved: give a COM port or address for every instrument that is not simulated.";
+            return;
+        }
+        var shared = real.GroupBy(r => r.Address, StringComparer.OrdinalIgnoreCase).FirstOrDefault(g => g.Count() > 1);
+        if (shared is not null)
+        {
+            message = "Not saved: " + shared.Key + " is chosen for more than one instrument.";
+            return;
+        }
+
+        foreach (var row in rows) Config.Save(row.Slot, new Instruments.InstrumentConfig(row.Device, row.Driver, row.Address));
+        try
+        {
+            foreach (int slot in rows.Select(r => r.Slot).Distinct())
+            {
+                var feed = Station.Slots.FirstOrDefault(s => s.SlotNumber == slot)?.Live;
+                if (feed is not null) await feed.Stop();   // it holds the instrument being replaced
+                Rack.Rebuild(slot);
+            }
+            message = "Saved. The slots now use these instruments. Check them on the Bench page.";
+        }
+        catch (ArgumentException ex)
+        {
+            message = "Saved, but the instruments could not be set up: " + ex.Message;
+        }
+    }
+}

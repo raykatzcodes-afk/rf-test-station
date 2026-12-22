@@ -1,0 +1,48 @@
+# The station, a MariaDB for the MES stub's results and an emulated Pico W fixture controller:  docker compose up --build
+# then open http://localhost:8080
+services:
+  db:
+    image: mariadb:11.4
+    environment:
+      MARIADB_DATABASE: mes
+      MARIADB_USER: mes
+      # Demo default so the stack starts with one command. Set MES_DB_PASSWORD for anything real.
+      MARIADB_PASSWORD: ${MES_DB_PASSWORD:-local-demo-only}
+      MARIADB_RANDOM_ROOT_PASSWORD: "1"
+    volumes:
+      - mes-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    # No ports: only the station container can reach the database.
+
+  pico:
+    build: ./pico
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('localhost', 5555), 2).close()"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    # No ports: only the station talks to it.
+
+  station:
+    build: .
+    depends_on:
+      pico:
+        condition: service_healthy
+      db:
+        condition: service_healthy
+    environment:
+      Station__MesConnectionString: Server=db;Database=mes;User ID=mes;Password=${MES_DB_PASSWORD:-local-demo-only}
+      # Slot 1's fixture I/O is the emulated Pico W; slot 2 stays simulated in-process.
+      Station__Slot1PicoAddress: pico:5555
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - station-data:/data
+
+volumes:
+  mes-data:
+  station-data:

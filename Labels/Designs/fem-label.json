@@ -1,0 +1,13 @@
+{
+  "name": "RF front-end module unit label",
+  "widthMm": 50,
+  "heightMm": 25,
+  "texts": [
+    { "x": 2, "y": 6, "sizeMm": 3.6, "bold": true, "text": "{ProductCode}" },
+    { "x": 2, "y": 11.5, "sizeMm": 2.8, "text": "S/N {SerialNumber}" },
+    { "x": 2, "y": 16, "sizeMm": 2.4, "text": "FW {FirmwareVersion}" },
+    { "x": 2, "y": 20, "sizeMm": 2.4, "text": "Tested {TestedDate}" },
+    { "x": 2, "y": 23.5, "sizeMm": 2, "text": "Made in {MadeIn}" }
+  ],
+  "qr": { "x": 29, "y": 3, "sizeMm": 19, "value": "{ProductCode}|{SerialNumber}|{FirmwareVersion}" }
+}

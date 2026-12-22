@@ -1,0 +1,126 @@
+@* Live current graph and logic lines from the slot's supply. *@
+@using System.Globalization
+@using Instruments
+@implements IDisposable
+
+<h4>Live view <span class="hint">current, and the PPK2's logic port D0 to D7</span></h4>
+<div class="controls">
+    @if (Feed.Running)
+    {
+        <button @onclick="() => Feed.Stop()">Stop live view</button>
+            }
+    else
+    {
+        <button class="primary" @onclick="Feed.Start" disabled="@Locked">Start live view</button>
+    }
+    <label class="inline"><input type="checkbox" checked="@Feed.PowerOn" disabled="@Locked" @onchange="e => Feed.SetPower((bool)e.Value!)" /> Supply @TestPlans.SupplyVolts.ToString("0.0", CultureInfo.InvariantCulture) V while live</label>
+    @if (Feed.Error.Length > 0)
+    {
+        <span class="error">@Feed.Error</span>
+    }
+</div>
+
+@{
+    var frames = Feed.Frames.Skip(Math.Max(0, Feed.Frames.Count - History)).ToList();
+}
+@if (frames.Count > 0)
+{
+    var latest = frames[^1];
+    double peak = frames.Max(f => Math.Max(Math.Abs(f.MaxMa), Math.Abs(f.MinMa)));
+    (double scale, string unit) = peak < 1 ? (1000.0, "µA") : (1.0, "mA");
+    double low = frames.Min(f => f.MinMa), high = frames.Max(f => f.MaxMa);
+    double pad = Math.Max((high - low) * 0.1, 0.0005);
+    (low, high) = (low - pad, high + pad);
+    double Y(double value) => 90 - (value - low) / (high - low) * 80;
+    double X(int index) => (History - frames.Count + index) * 600.0 / (History - 1);
+
+    <p class="live-now"><strong>@Text(latest.AverageMa * scale) @unit</strong>
+        <span class="hint">average; @Text(latest.MinMa * scale) to @Text(latest.MaxMa * scale) @unit in the last @FrameMilliseconds ms</span></p>
+    <div class="live-chart">
+        <span class="hint axis">@Text(high * scale) @unit</span>
+        <svg viewBox="0 0 600 100" preserveAspectRatio="none" role="img" aria-label="Current over the last @(History * FrameMilliseconds / 1000) seconds">
+            <polygon class="band" points="@Points(frames.Select((f, i) => (X(i), Y(f.MaxMa))).Concat(frames.Select((f, i) => (X(i), Y(f.MinMa))).Reverse()))" />
+            <polyline class="trace" points="@Points(frames.Select((f, i) => (X(i), Y(f.AverageMa))))" />
+            @for (int i = 0; i < frames.Count; i++)
+            {
+                var f = frames[i];
+                <rect class="hit" x="@Raw(X(i) - 5)" y="0" width="10" height="100"><title>@Text(f.AverageMa * scale) @unit average (@Text(f.MinMa * scale) to @Text(f.MaxMa * scale))</title></rect>
+            }
+        </svg>
+        <span class="hint axis">@Text(low * scale) @unit</span>
+        <span class="hint">Last @(History * FrameMilliseconds / 1000) s. Line: average. Band: lowest to highest sample.</span>
+    </div>
+
+    <table class="grid lanes">
+        <thead><tr><th>Line</th><th>Last @FrameMilliseconds ms (filled = changing faster than the graph can show)</th><th class="num">High</th><th class="num">Edges/s</th></tr></thead>
+        <tbody>
+            @for (int i = 0; i < latest.Lines.Count; i++)
+            {
+                var line = latest.Lines[i];
+                <tr>
+                    <td>D@(i)</td>
+                    <td class="lane">
+                        <svg viewBox="0 0 @LiveFrameBuilder.TracePoints 12" preserveAspectRatio="none" role="img" aria-label="D@(i) trace">
+                            <path class="busy" d="@BusyPath(line.Trace)" />
+                            <path class="trace" d="@LevelPath(line.Trace)" />
+                        </svg>
+                    </td>
+                    <td class="num">@line.HighPercent.ToString("0.0", CultureInfo.InvariantCulture)%</td>
+                    <td class="num">@((line.Edges * 1000L / FrameMilliseconds).ToString("N0", CultureInfo.InvariantCulture))</td>
+                </tr>
+            }
+        </tbody>
+    </table>
+}
+
+@code {
+    const int FrameMilliseconds = LiveFeed.FrameMilliseconds;
+    const int History = 50;
+
+    [Parameter, EditorRequired] public LiveFeed Feed { get; set; } = default!;
+    /// <summary>True while something else is using the instruments.</summary>
+    [Parameter] public bool Locked { get; set; }
+    [Parameter] public EventCallback OnRunningChanged { get; set; }
+
+    bool wasRunning;
+
+    protected override void OnInitialized()
+    {
+        wasRunning = Feed.Running;
+        Feed.Changed += OnFeedChanged;
+    }
+
+    void OnFeedChanged() => InvokeAsync(async () =>
+    {
+        StateHasChanged();
+        if (wasRunning == Feed.Running) return;
+        wasRunning = Feed.Running;
+        await OnRunningChanged.InvokeAsync();
+    });
+
+    static string Raw(double value) => value.ToString("0.##", CultureInfo.InvariantCulture);
+    static string Text(double value) => value.ToString(Math.Abs(value) < 10 ? "0.00" : "0.0", CultureInfo.InvariantCulture);
+    static string Points(IEnumerable<(double X, double Y)> points) => string.Join(" ", points.Select(p => Raw(p.X) + "," + Raw(p.Y)));
+
+    /// <summary>The line at its level; where it is changing the path lifts, and BusyPath fills the gap.</summary>
+    static string LevelPath(string trace)
+    {
+        var path = new System.Text.StringBuilder();
+        char last = 'x';
+        for (int i = 0; i < trace.Length; i++)
+        {
+            if (trace[i] != 'x')
+            {
+                int y = trace[i] == '1' ? 2 : 10;
+                path.Append(last == 'x' ? $"M{i} {y}" : last != trace[i] ? $"V{y}" : "").Append($"H{i + 1}");
+            }
+            last = trace[i];
+        }
+        return path.ToString();
+    }
+
+    static string BusyPath(string trace) =>
+        string.Concat(trace.Select((c, i) => c == 'x' ? $"M{i} 2h1v8h-1z" : ""));
+
+    public void Dispose() => Feed.Changed -= OnFeedChanged;
+}

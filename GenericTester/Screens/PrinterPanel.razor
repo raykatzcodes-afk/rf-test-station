@@ -1,0 +1,93 @@
+@* Each slot's label printer and print offsets. *@
+@using Labels
+@inject IStationConfig Config
+@inject LabelService LabelMaker
+
+<section class="panel">
+    <h3>Label printers <span class="hint">printer and offsets per slot; every label is also saved as a file in the data folder</span></h3>
+    @if (printers.Count == 0)
+    {
+        <p class="hint">No printers found on this computer (printing needs Windows with a printer installed). Labels are saved as files.</p>
+    }
+    <table class="grid">
+        <thead><tr><th>Slot</th><th>Printer</th><th>Left offset (mm)</th><th>Top offset (mm)</th><th></th></tr></thead>
+        <tbody>
+            @foreach (var row in rows)
+            {
+                <tr>
+                    <td>@row.Slot</td>
+                    <td>
+                        <select @bind="row.PrinterName">
+                            <option value="">(none: save file only)</option>
+                            @foreach (string printer in PrintersFor(row))
+                            {
+                                <option value="@printer">@printer</option>
+                            }
+                        </select>
+                    </td>
+                    <td><input type="number" step="0.1" @bind="row.Left" /></td>
+                    <td><input type="number" step="0.1" @bind="row.Top" /></td>
+                    <td><button @onclick="() => TestPrint(row)" disabled="@printing">Test print</button></td>
+                </tr>
+            }
+        </tbody>
+    </table>
+    <div class="form">
+        <button class="primary" @onclick="() => Save(true)">Save</button>
+    </div>
+    @if (message.Length > 0)
+    {
+        <p class="notice">@message</p>
+    }
+</section>
+
+@code {
+    class Row
+    {
+        public int Slot;
+        public string PrinterName { get; set; } = "";
+        public double Left { get; set; }
+        public double Top { get; set; }
+    }
+
+    List<Row> rows = new();
+    IReadOnlyList<string> printers = Array.Empty<string>();
+    string message = "";
+    bool printing;
+
+    protected override void OnInitialized()
+    {
+        printers = LabelService.Printers();
+        rows = [.. Config.Slots.Select(s => new Row { Slot = s.Number, PrinterName = s.Printer.Printer, Left = s.Printer.OffsetXMm, Top = s.Printer.OffsetYMm })];
+    }
+
+    IEnumerable<string> PrintersFor(Row row) =>
+        row.PrinterName.Length > 0 && !printers.Contains(row.PrinterName) ? printers.Append(row.PrinterName) : printers;
+
+    static PrinterChoice Choice(Row row) => new(row.PrinterName, row.Left, row.Top);
+
+    bool Save(bool tell)
+    {
+        if (rows.Any(r => Math.Abs(r.Left) > 50 || Math.Abs(r.Top) > 50))
+        {
+            message = "Not saved: offsets must be within 50 mm.";
+            return false;
+        }
+        foreach (var slot in Config.Slots)
+            if (rows.FirstOrDefault(r => r.Slot == slot.Number) is { } row) Config.Save(slot with { Printer = Choice(row) });
+        if (tell) message = "Printer setup saved.";
+        return true;
+    }
+
+    async Task TestPrint(Row row)
+    {
+        if (!Save(false)) return;
+        printing = true;
+        message = "Printing a test label for slot " + row.Slot + "...";
+        var sample = new LabelData("TEST0000", "TEST-LABEL", "0.0.0", DateTime.UtcNow);
+        // Off the page's thread: an offline printer can take seconds to say so.
+        var receipt = await Task.Run(() => LabelMaker.Make(sample, row.Slot, Choice(row)));
+        message = $"Slot {row.Slot}: {(receipt.Done ? "" : "not printed. ")}{receipt.Message}";
+        printing = false;
+    }
+}

@@ -1,0 +1,91 @@
+@* Scrolling noise graph above the slots, in the style of a ping graph: one point per 200 ms. *@
+@using System.Globalization
+@implements IDisposable
+@inject StationState Station
+
+<section class="panel noise">
+    <header>
+        <h3>Live noise <span class="hint">@(Feed.IsRealInstrument ? "Slot " + slot.SlotNumber + ", measured by the PPK2" : "SIMULATED: no real supply is connected")</span></h3>
+        @if (Feed.Running)
+        {
+            <button @onclick="() => Feed.Stop()">Pause</button>
+        }
+        else
+        {
+            <button class="primary" @onclick="Feed.Start" disabled="@(Feed.IsRealInstrument && slot.Running)">Resume</button>
+        }
+    </header>
+    @if (Feed.Error.Length > 0)
+    {
+        <p class="error">@Feed.Error</p>
+    }
+
+    @{
+        var values = Feed.Frames.Select(f => f.NoiseMa * 1000).ToArray();   // µA
+        var (bottom, top) = NiceRange(values.DefaultIfEmpty(0).Min(), values.DefaultIfEmpty(0).Max());
+        double average = values.DefaultIfEmpty(0).Average();
+        double Y(double value) => 100 - (value - bottom) / (top - bottom) * 100;
+        double X(int index) => LiveFeed.History - values.Length + index;
+    }
+    <dl class="values">
+        <div><dt>Now</dt><dd class="now">@Show(values.LastOrDefault())</dd></div>
+        <div><dt>Average</dt><dd>@Show(average)</dd></div>
+        <div><dt>Min</dt><dd>@Show(values.DefaultIfEmpty(0).Min())</dd></div>
+        <div><dt>Max</dt><dd>@Show(values.DefaultIfEmpty(0).Max())</dd></div>
+    </dl>
+    <div class="plot">
+        <div class="yaxis"><span>@Show(top)</span><span>@Show((top + bottom) / 2)</span><span>@Show(bottom)</span></div>
+        <svg viewBox="0 0 @LiveFeed.History 100" preserveAspectRatio="none" role="img" aria-label="Noise over the last minute, now @Show(values.LastOrDefault())">
+            <line class="gridline" x1="0" x2="@LiveFeed.History" y1="50" y2="50" />
+            @if (values.Length > 1)
+            {
+                string line = string.Join(" ", values.Select((v, i) => Raw(X(i)) + "," + Raw(Y(v))));
+                <polyline class="trace" points="@line" />
+                <line class="average" x1="0" x2="@LiveFeed.History" y1="@Raw(Y(average))" y2="@Raw(Y(average))" />
+            }
+            @for (int second = 0; second < 60; second++)
+            {
+                int from = second * 5 - (LiveFeed.History - values.Length);
+                var inSecond = values.Skip(Math.Max(0, from)).Take(Math.Max(0, Math.Min(5, from + 5))).ToArray();
+                if (inSecond.Length > 0)
+                {
+                    <rect class="hit" x="@(second * 5)" y="0" width="5" height="100"><title>@(60 - second) s ago: @Show(inSecond.Average())</title></rect>
+                }
+            }
+        </svg>
+        <div class="xaxis"><span>60 s ago</span><span>30 s</span><span>now</span></div>
+    </div>
+    <p class="hint">Noise = how much the current jitters around its average (RMS) in each 0.2 s. Dashed line: average. The scale zooms to the noise, so it does not start at zero.</p>
+</section>
+
+@code {
+    SlotState slot = default!;
+    LiveFeed Feed => slot.Live;
+
+    protected override void OnInitialized()
+    {
+        // The slot with a real supply, or the first one's simulated supply so there is always a graph.
+        slot = Station.Slots.FirstOrDefault(s => s.Enabled && s.Live.IsRealInstrument && s.Live.Available) ?? Station.Slots[0];
+        Feed.Changed += Refresh;
+        Feed.AutoStart();
+    }
+
+    void Refresh() => InvokeAsync(StateHasChanged);
+
+    /// <summary>A range just around the values, on round numbers so the scale moves in steps and doesn't twitch.</summary>
+    static (double Bottom, double Top) NiceRange(double low, double high)
+    {
+        double wanted = Math.Max(high - low, 0.004) / 2;   // never zoom in further than 0.004 µA
+        double power = Math.Pow(10, Math.Floor(Math.Log10(wanted)));
+        double step = new[] { 1, 2, 5, 10 }.Select(m => m * power).First(t => t >= wanted * 0.999);
+        double bottom = Math.Floor(low / step) * step;
+        return (bottom, Math.Max(Math.Ceiling(high / step) * step, bottom + 2 * step));
+    }
+
+    static string Show(double microamps) => microamps >= 1000
+        ? (microamps / 1000).ToString("0.00", CultureInfo.InvariantCulture) + " mA"
+        : microamps.ToString(microamps < 10 ? "0.000" : "0.0", CultureInfo.InvariantCulture) + " µA";
+    static string Raw(double value) => value.ToString("0.##", CultureInfo.InvariantCulture);
+
+    public void Dispose() => Feed.Changed -= Refresh;
+}

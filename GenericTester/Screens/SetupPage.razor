@@ -1,0 +1,134 @@
+@page "/setup"
+@inject IStationConfig Config
+@inject StationState Station
+@inject StationSettings Settings
+
+<PageTitle>Setup</PageTitle>
+
+<p class="hint">@identity.Id, @identity.Line: @identity.Description. This is the station's own setup (a SQLite file); test results are in the MES.</p>
+
+@if (message != "")
+{
+    <p class="notice">@message</p>
+}
+
+<section class="panel">
+    <h3>Slots in use</h3>
+    @foreach (var slot in Station.Slots)
+    {
+        <label class="check">
+            <input type="checkbox" checked="@slot.Enabled" disabled="@slot.Running" @onchange="e => Enable(slot, (bool)e.Value!)" />
+            Slot @slot.SlotNumber
+        </label>
+    }
+</section>
+
+<section class="panel">
+    <h3>Unit limits <span class="hint">what every unit must meet, whatever the product</span></h3>
+    <div class="form">
+        <label>Released firmware <input @bind="form.Firmware" maxlength="16" /></label>
+        <label>Flash timeout (ms) <input type="number" @bind="form.FlashTimeout" /></label>
+        <label>Boot wait (ms) <input type="number" @bind="form.BootWait" /></label>
+        <label>Current from (mA) <input type="number" step="any" @bind="form.MinCurrent" /></label>
+        <label>to (mA) <input type="number" step="any" @bind="form.MaxCurrent" /></label>
+        <label>Temperature from (C) <input type="number" step="any" @bind="form.MinTemperature" /></label>
+        <label>to (C) <input type="number" step="any" @bind="form.MaxTemperature" /></label>
+        <button class="primary" @onclick="SaveLimits" disabled="@Station.AnyRunning">Save</button>
+    </div>
+</section>
+
+<InstrumentPanel />
+<PrinterPanel />
+
+<section class="panel">
+    <h3>Products <span class="hint">the filter each one must have</span></h3>
+    <table class="grid">
+        <thead><tr><th>Name</th><th>Code</th><th>Description</th><th class="num">Centre (MHz)</th><th class="num">Bandwidth (MHz)</th><th class="num">Loss (dB)</th></tr></thead>
+        <tbody>
+            @foreach (var p in Config.Products)
+            {
+                <tr><td>@p.Name</td><td>@p.Code</td><td>@p.Description</td><td class="num">@p.CenterMHz ± @p.CenterToleranceMHz</td><td class="num">at least @p.MinBandwidthMHz</td><td class="num">at most @p.MaxLossDb</td></tr>
+            }
+        </tbody>
+    </table>
+</section>
+
+<section class="panel">
+    <h3>Failure codes</h3>
+    <table class="grid">
+        <tbody>
+            @foreach (var (code, text) in FaultCatalog.Descriptions)
+            {
+                <tr><td>@(code)</td><td>@text</td></tr>
+            }
+        </tbody>
+    </table>
+</section>
+
+<section class="panel">
+    <h3>Copy of this setup</h3>
+    <div class="form"><button @onclick="SaveCopy">Save as JSON</button></div>
+</section>
+
+@code {
+    /// <summary>The limits while they are being typed; <see cref="UnitLimits"/> itself can't change.</summary>
+    class LimitsForm
+    {
+        public string Firmware { get; set; } = "";
+        public int FlashTimeout { get; set; }
+        public int BootWait { get; set; }
+        public double MinCurrent { get; set; }
+        public double MaxCurrent { get; set; }
+        public double MinTemperature { get; set; }
+        public double MaxTemperature { get; set; }
+    }
+
+    StationIdentity identity = default!;
+    LimitsForm form = new();
+    string message = "";
+
+    protected override void OnInitialized()
+    {
+        identity = Config.Identity;
+        var now = Config.Limits;
+        form = new LimitsForm
+        {
+            Firmware = now.ReleasedFirmware, FlashTimeout = now.FlashTimeoutMs, BootWait = now.BootWaitMs,
+            MinCurrent = now.MinCurrentMa, MaxCurrent = now.MaxCurrentMa,
+            MinTemperature = now.MinTemperatureC, MaxTemperature = now.MaxTemperatureC,
+        };
+    }
+
+    void Enable(SlotState slot, bool on)
+    {
+        Config.Save(Config.Slots.Single(s => s.Number == slot.SlotNumber) with { Enabled = on });
+        slot.Enabled = on;
+        message = $"Slot {slot.SlotNumber} is {(on ? "in use" : "switched off")}.";
+    }
+
+    void SaveLimits()
+    {
+        var limits = new UnitLimits(form.Firmware, form.FlashTimeout, form.BootWait, form.MinCurrent, form.MaxCurrent, form.MinTemperature, form.MaxTemperature);
+        if (limits.Problem is { } problem)
+        {
+            message = "Not saved: " + problem + ".";
+            return;
+        }
+        Config.Save(limits);
+        message = "Limits saved. The next run uses them.";
+    }
+
+    void SaveCopy()
+    {
+        string file = Path.Combine(Settings.DataDirectory, $"setup-{DateTime.Now:yyyy-MM-dd-HHmmss}.json");
+        try
+        {
+            File.WriteAllText(file, Config.ToJson());
+            message = "Saved to " + file;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            message = "Not saved: " + ex.Message;
+        }
+    }
+}

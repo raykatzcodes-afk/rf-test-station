@@ -1,0 +1,94 @@
+@page "/"
+@implements IDisposable
+@inject StationState Station
+@inject GemHost Host
+
+<PageTitle>GenericTester station</PageTitle>
+
+@if (Station.OperatorId == "")
+{
+    <LoginPanel OnLoggedIn="StateHasChanged" />
+}
+else
+{
+    <section class="toolbar">
+        <div class="field">
+            <label>Operator</label>
+            <span class="value">@Station.OperatorId <button class="link" @onclick="Logout" disabled="@Station.AnyRunning">Log out</button></span>
+        </div>
+        <div class="field">
+            <label for="stage">Test stage</label>
+            <select id="stage" @bind="Station.Stage" disabled="@Station.AnyRunning">
+                <option value="@Stage.PCBA">PCBA (board test)</option>
+                <option value="@Stage.EOL">EOL (end of line)</option>
+            </select>
+        </div>
+        <div class="field">
+            <label for="product">Product</label>
+            <select id="product" @bind="Station.Product" disabled="@Station.AnyRunning">
+                @foreach (string name in Station.Products)
+                {
+                    <option value="@name">@name</option>
+                }
+            </select>
+        </div>
+        <div class="field">
+            <label for="work-order">Work order</label>
+            <input id="work-order" @bind="Station.WorkOrder" maxlength="32" disabled="@Station.AnyRunning" />
+        </div>
+    </section>
+
+    <NoiseGraph />
+
+    <section class="slots">
+        @foreach (var slot in Station.Slots)
+        {
+            <SlotPanel State="slot" OnRunStateChanged="Refresh" />
+        }
+    </section>
+
+    <section class="panel">
+        <h3>SECS/GEM host log <span class="hint">what the factory host received from this station over HSMS, newest first</span></h3>
+        @if (gemLog.Count == 0)
+        {
+            <p class="hint">Nothing yet. Run a test: the station reports S6F11 events when a test starts and finishes.</p>
+        }
+        else
+        {
+            <table class="grid mono">
+                <thead><tr><th>Time (UTC)</th><th>Equipment</th><th>Message</th><th>Body (SML)</th></tr></thead>
+                <tbody>
+                    @foreach (var report in gemLog)
+                    {
+                        <tr><td>@report.AtUtc.ToString("HH:mm:ss")</td><td>@report.Equipment</td><td>@report.Message</td><td>@report.Sml</td></tr>
+                    }
+                </tbody>
+            </table>
+        }
+    </section>
+}
+
+@code {
+    IReadOnlyList<GemReport> gemLog = Array.Empty<GemReport>();
+
+    protected override void OnInitialized()
+    {
+        Host.ReportReceived += OnReport;
+        LoadLog();
+    }
+
+    void LoadLog() => gemLog = Host.Log.Reverse().Take(12).ToList();
+
+    // Raised on the host's network thread: hop to this page's renderer before touching it.
+    void OnReport(GemReport report) => InvokeAsync(() =>
+    {
+        LoadLog();
+        StateHasChanged();
+    });
+
+    void Refresh() => InvokeAsync(StateHasChanged);
+
+    void Logout() => Station.OperatorId = "";
+
+    public void Dispose() => Host.ReportReceived -= OnReport;
+}

@@ -1,0 +1,32 @@
+@* Operator login: an ID is all the line asks for. Every result is recorded against it. *@
+@inject StationState Station
+
+<form class="login" @onsubmit="Login">
+    <h2>Operator login</h2>
+    <label for="operator-id">Operator ID</label>
+    <input id="operator-id" @bind="operatorId" @bind:event="oninput" maxlength="32" autocomplete="off" autofocus />
+    @if (error.Length > 0)
+    {
+        <p class="error">@error</p>
+    }
+    <button type="submit" class="primary">Log in</button>
+</form>
+
+@code {
+    [Parameter] public EventCallback OnLoggedIn { get; set; }
+
+    string operatorId = "";
+    string error = "";
+
+    async Task Login()
+    {
+        string id = operatorId.Trim();
+        if (!StationState.IsOperatorId(id))
+        {
+            error = "Use 2 to 32 letters and digits.";
+            return;
+        }
+        Station.OperatorId = id;
+        await OnLoggedIn.InvokeAsync();
+    }
+}

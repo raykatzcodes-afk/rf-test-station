@@ -1,0 +1,35 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <ItemGroup>
+    <ProjectReference Include="..\Contracts\Contracts.csproj" />
+    <ProjectReference Include="..\Instruments\Instruments.csproj" />
+    <ProjectReference Include="..\SecsGem\SecsGem.csproj" />
+    <ProjectReference Include="..\MesClient\MesClient.csproj" />
+    <ProjectReference Include="..\Labels\Labels.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="11.0.1" />
+    <PackageReference Include="MySqlConnector" Version="3.0.0" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <BlazorDisableThrowNavigationException>true</BlazorDisableThrowNavigationException>
+    <!-- Ships blazor.web.js. The SDK only turns this on by itself when it sees .razor files at restore
+         time, and the Dockerfile restores before the sources are copied. -->
+    <RequiresAspNetWebAssets>true</RequiresAspNetWebAssets>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Content Include="Config\*.sql" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Mes\Migrations\*.sql" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="GenericTester.Tests" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,133 @@
+@* One slot on screen. All the state lives in SlotState; this only draws it and forwards clicks. *@
+@implements IDisposable
+@inject StationState Station
+
+<article class="slot @ResultClass">
+    <header>
+        <h2>Slot @State.SlotNumber</h2>
+        <span class="result">@ResultText</span>
+        <span class="time">@State.Elapsed.TotalSeconds.ToString("0.0") s</span>
+    </header>
+
+    @if (!State.Enabled)
+    {
+        <p class="hint">This slot is switched off in Setup.</p>
+    }
+    else
+    {
+        <div class="controls">
+            <button class="primary" @onclick="Start" disabled="@State.Running">Start</button>
+            <button @onclick="State.Cancel" disabled="@(!State.Running)">Cancel</button>
+            <label>
+                Simulated device
+                <select @bind="fault" disabled="@State.Running">
+                    <option value="@DeviceFault.None">Good device</option>
+                    <option value="@DeviceFault.Random">Random (about 1 in 5 faulty)</option>
+                    <option value="@DeviceFault.LowRail1V8">Fault: low 1.8 V rail</option>
+                    <option value="@DeviceFault.HighCurrent">Fault: high current</option>
+                    <option value="@DeviceFault.NoResponse">Fault: no response</option>
+                    <option value="@DeviceFault.BadFlash">Fault: flash does not take</option>
+                    <option value="@DeviceFault.HotSensor">Fault: temperature sensor</option>
+                    <option value="@DeviceFault.FilterDetuned">Fault: filter detuned</option>
+                    <option value="@DeviceFault.FilterLossy">Fault: filter lossy</option>
+                </select>
+            </label>
+        </div>
+
+        <progress max="@State.StepsPlanned" value="@State.StepsDone"></progress>
+
+        @if (State.LastOutcome == Outcome.Failed)
+        {
+            <p class="failure">Failure @State.FailureCode: @FaultCatalog.Describe(State.FailureCode)</p>
+        }
+
+        <dl class="values">
+            <div><dt>Serial number</dt><dd>@Show(State.Readings.SerialNumber)</dd></div>
+            <div><dt>Firmware</dt><dd>@Show(State.Readings.Firmware)</dd></div>
+            <div><dt>Current</dt><dd>@Show(State.Readings.CurrentMa, "0.0", " mA")</dd></div>
+            <div><dt>Temperature</dt><dd>@Show(State.Readings.TemperatureC, "0.0", " C")</dd></div>
+            <div><dt>Centre</dt><dd>@Show(State.Readings.Filter?.CenterMHz, "0.0", " MHz")</dd></div>
+            <div><dt>Insertion loss</dt><dd>@Show(State.Readings.Filter?.LossDb, "0.00", " dB")</dd></div>
+            <div><dt>Bandwidth</dt><dd>@Show(State.Readings.Filter?.WidthMHz, "0.0", " MHz")</dd></div>
+        </dl>
+
+        @if (State.Live is { Available: true, IsRealInstrument: true })
+        {
+            <LiveView Feed="State.Live" Locked="@State.Running" />
+        }
+
+        <div class="tabs">
+            <button class="@(showConsole ? "" : "active")" @onclick="() => showConsole = false">Test log</button>
+            <button class="@(showConsole ? "active" : "")" @onclick="() => showConsole = true">Unit traffic</button>
+        </div>
+        <pre class="log">@(showConsole ? State.Traffic : State.Log)</pre>
+
+        @if (State.LabelImage != "")
+        {
+            <div class="label">
+                <span class="hint">Printed label</span>
+                @((MarkupString)State.LabelImage)
+            </div>
+        }
+    }
+</article>
+
+@code {
+    [Parameter, EditorRequired] public SlotState State { get; set; } = default!;
+    [Parameter] public EventCallback OnRunStateChanged { get; set; }
+
+    DeviceFault fault = DeviceFault.None;
+    bool showConsole;
+    Timer? clock;
+    bool wasRunning;
+
+    string ResultText => State.Running ? "TESTING" : State.LastOutcome switch
+    {
+        Outcome.Passed => "PASS",
+        Outcome.Failed => "FAIL",
+        Outcome.Cancelled => "CANCELLED",
+        Outcome.Faulted => "STATION FAULT",
+        _ => "READY",
+    };
+
+    string ResultClass => State.Running ? "running" : State.LastOutcome switch
+    {
+        Outcome.Passed => "pass",
+        Outcome.Failed or Outcome.Faulted => "fail",
+        _ => "",
+    };
+
+    static string Show(string text) => text == "" ? "-" : text;
+    static string Show(double? value, string format, string unit) => value is { } v ? v.ToString(format, System.Globalization.CultureInfo.InvariantCulture) + unit : "-";
+
+    protected override void OnInitialized()
+    {
+        State.Changed += OnChanged;
+        // Keeps the test time ticking while a run is quiet (for example during a flash).
+        clock = new Timer(_ => { if (State.Running) OnChanged(); }, null, 250, 250);
+    }
+
+    // Raised on the test's worker thread; InvokeAsync hops to this component's renderer.
+    void OnChanged() => InvokeAsync(async () =>
+    {
+        StateHasChanged();
+        if (wasRunning != State.Running)
+        {
+            wasRunning = State.Running;
+            await OnRunStateChanged.InvokeAsync();
+        }
+    });
+
+    void Start()
+    {
+        // Off the page's own thread, so the page stays live for the whole run.
+        var order = new RunOrder(Station.Stage, Station.Product, Station.OperatorId, Station.WorkOrder, fault);
+        _ = Task.Run(() => State.Run(order));
+    }
+
+    public void Dispose()
+    {
+        State.Changed -= OnChanged;
+        clock?.Dispose();
+    }
+}
