@@ -40,7 +40,7 @@ jobs:
           curl -fs -X POST 'localhost:8080/api/station/slots/2/run?stage=EOL&fault=FilterLossy' | tee /dev/stderr | grep -q '"failureCode":"4104"'
           # Slot 1 measures its rails through the emulated Pico W, so this fault must come back through it
           curl -fs -X POST 'localhost:8080/api/station/slots/1/run?stage=PCBA&fault=LowRail1V8' | tee /dev/stderr | grep -q '"failureCode":"4003"'
-          docker compose exec -T station sh -c 'cat /data/Reports/*_slot1_*' | grep -q 'Pico W,fw 1.0,emulated'
+          docker compose exec -T station sh -c 'grep -q "Pico W,fw 1.0,emulated" /data/Reports/*_slot1_*'
           curl -fs localhost:8080/api/mes/yield | tee /dev/stderr | grep -q '"stage":"EOL"'
           curl -fs localhost:8080/api/mes/pareto | tee /dev/stderr | grep -q 'Filter insertion loss too high'
       - if: failure()
