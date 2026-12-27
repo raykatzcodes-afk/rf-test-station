@@ -3,25 +3,36 @@ using System.Text;
 
 namespace SecsGem;
 
-/// <summary>SECS-II item formats (SEMI E5). The value is the 6-bit format code that goes in the item header.</summary>
-public enum SecsFormat : byte
-{
-    List = 0b000000,
-    Binary = 0b001000,
-    Boolean = 0b001001,
-    Ascii = 0b010000,
-    I4 = 0b011100,
-    F8 = 0b100000,
-    U1 = 0b101001,
-    U2 = 0b101010,
-    U4 = 0b101100,
-}
+
 
 /// <summary>
 /// One SECS-II data item: a list of items, or a typed array of values.
 /// On the wire: a format byte (format code &lt;&lt; 2 | number of length bytes), 1-3 length bytes, then the data,
 /// big-endian. A list's length is its item count; every other length is a byte count.
 /// </summary>
+    /// <summary>SECS-II item formats (SEMI E5). The value is the 6-bit format code that goes in the item header.</summary>
+//hand written format bytes
+public enum SecsFormat : byte
+{
+    List = 0b000000,
+    Binary = 0b001000,
+    Boolean = 0b001001,
+    Ascii = 0b010000,
+    //011 for ints
+    //101 for unsigned ints
+    //100 floats
+    //shift 6 bit code by 2 
+    I1 = 0b011001,
+    I2 = 0b011010,
+    I4 = 0b011100,
+    I8 = 0b011000,
+    F4 = 0b100100,
+    F8 = 0b100000,
+    U1 = 0b101001,
+    U2 = 0b101010,
+    U4 = 0b101100,
+    U8 = 0b101000
+}
 public sealed class SecsItem
 {
     public SecsFormat Format { get; }
@@ -83,21 +94,70 @@ public sealed class SecsItem
     public byte[] Encode()
     {
         using var stream = new MemoryStream();
-        EncodeTo(stream);
+        HandWrittenEncode(stream);
         return stream.ToArray();
     }
 
-    void EncodeTo(MemoryStream stream)
+
+
+public void HandWrittenEncode(MemoryStream stream)
+{
+    //memory stream growable byte buffer, encoder writes to it first the 
+    //format byte
+    //length byte
+    //data 
+    //  
+    //then call ToArray to get the finished message in bytes
+    int streamlength = Data.Length;
+    //shift left 2 and then fill 2 empty bits with 1 length byte
+    //byte formatByte= (byte)(((byte)Format <<2 )| 1);
+    //byte lengthByte= (byte)Data.Length;
+    //lists need special handling
+    if(Format == SecsFormat.List)
     {
-        int length = Format == SecsFormat.List ? Items.Count : Data.Length;
-        int lengthBytes = length <= 0xFF ? 1 : length <= 0xFFFF ? 2 : 3;
-        stream.WriteByte((byte)(((byte)Format << 2) | lengthBytes));
-        for (int i = lengthBytes - 1; i >= 0; i--) stream.WriteByte((byte)(length >> (8 * i)));
-        if (Format == SecsFormat.List)
-            foreach (var item in Items) item.EncodeTo(stream);
-        else
-            stream.Write(Data);
+        streamlength=Items.Count;
     }
+    byte[] databytes= Data;
+    
+    //work out how many length bytes we need for large inputs
+    int lengthBytes =1;
+        if(streamlength >255)
+        {
+            lengthBytes=2;
+        }
+        if(streamlength >65535)
+        {
+            lengthBytes=3;
+        }
+
+    byte formatByte= (byte)(((byte)Format <<2 )| lengthBytes);
+    stream.WriteByte(formatByte);
+    if (lengthBytes == 3) stream.WriteByte((byte)(streamlength >> 16));
+    if (lengthBytes >= 2) stream.WriteByte((byte)(streamlength >> 8));
+    stream.WriteByte((byte)streamlength);
+    stream.Write(databytes);
+    //write the itemns in order in stream
+    foreach(var item in Items)
+    {
+        item.HandWrittenEncode(stream);    
+    }
+    //nice all tests passing!
+    //
+
+}
+
+
+    // void EncodeTo(MemoryStream stream)
+    // {
+    //     int length = Format == SecsFormat.List ? Items.Count : Data.Length;
+    //     int lengthBytes = length <= 0xFF ? 1 : length <= 0xFFFF ? 2 : 3;
+    //     stream.WriteByte((byte)(((byte)Format << 2) | lengthBytes));
+    //     for (int i = lengthBytes - 1; i >= 0; i--) stream.WriteByte((byte)(length >> (8 * i)));
+    //     if (Format == SecsFormat.List)
+    //         foreach (var item in Items) item.EncodeTo(stream);
+    //     else
+    //         stream.Write(Data);
+    // }
 
     /// <summary>Decodes one item starting at <paramref name="offset"/> and moves the offset past it.</summary>
     public static SecsItem Decode(ReadOnlySpan<byte> bytes, ref int offset)
