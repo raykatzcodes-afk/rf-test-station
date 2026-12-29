@@ -3,25 +3,36 @@ using System.Text;
 
 namespace SecsGem;
 
-/// <summary>SECS-II item formats (SEMI E5). The value is the 6-bit format code that goes in the item header.</summary>
-public enum SecsFormat : byte
-{
-    List = 0b000000,
-    Binary = 0b001000,
-    Boolean = 0b001001,
-    Ascii = 0b010000,
-    I4 = 0b011100,
-    F8 = 0b100000,
-    U1 = 0b101001,
-    U2 = 0b101010,
-    U4 = 0b101100,
-}
+
 
 /// <summary>
 /// One SECS-II data item: a list of items, or a typed array of values.
 /// On the wire: a format byte (format code &lt;&lt; 2 | number of length bytes), 1-3 length bytes, then the data,
 /// big-endian. A list's length is its item count; every other length is a byte count.
 /// </summary>
+    /// <summary>SECS-II item formats (SEMI E5). The value is the 6-bit format code that goes in the item header.</summary>
+//hand written format bytes
+public enum SecsFormat : byte
+{
+    List = 0b000000,
+    Binary = 0b001000,
+    Boolean = 0b001001,
+    Ascii = 0b010000,
+    //011 for ints
+    //101 for unsigned ints
+    //100 floats
+    //shift 6 bit code by 2 
+    I1 = 0b011001,
+    I2 = 0b011010,
+    I4 = 0b011100,
+    I8 = 0b011000,
+    F4 = 0b100100,
+    F8 = 0b100000,
+    U1 = 0b101001,
+    U2 = 0b101010,
+    U4 = 0b101100,
+    U8 = 0b101000
+}
 public sealed class SecsItem
 {
     public SecsFormat Format { get; }
@@ -83,45 +94,139 @@ public sealed class SecsItem
     public byte[] Encode()
     {
         using var stream = new MemoryStream();
-        EncodeTo(stream);
+        HandWrittenEncode(stream);
         return stream.ToArray();
     }
 
-    void EncodeTo(MemoryStream stream)
+
+
+public void HandWrittenEncode(MemoryStream stream)
+{
+    //memory stream growable byte buffer, encoder writes to it first the 
+    //format byte
+    //length byte
+    //data 
+    //  
+    //then call ToArray to get the finished message in bytes
+    int streamlength = Data.Length;
+    //shift left 2 and then fill 2 empty bits with 1 length byte
+    //byte formatByte= (byte)(((byte)Format <<2 )| 1);
+    //byte lengthByte= (byte)Data.Length;
+    //lists need special handling
+    if(Format == SecsFormat.List)
     {
-        int length = Format == SecsFormat.List ? Items.Count : Data.Length;
-        int lengthBytes = length <= 0xFF ? 1 : length <= 0xFFFF ? 2 : 3;
-        stream.WriteByte((byte)(((byte)Format << 2) | lengthBytes));
-        for (int i = lengthBytes - 1; i >= 0; i--) stream.WriteByte((byte)(length >> (8 * i)));
-        if (Format == SecsFormat.List)
-            foreach (var item in Items) item.EncodeTo(stream);
-        else
-            stream.Write(Data);
+        streamlength=Items.Count;
     }
+    byte[] databytes= Data;
+    
+    //work out how many length bytes we need for large inputs
+    int lengthBytes =1;
+        if(streamlength >255)
+        {
+            lengthBytes=2;
+        }
+        if(streamlength >65535)
+        {
+            lengthBytes=3;
+        }
 
-    /// <summary>Decodes one item starting at <paramref name="offset"/> and moves the offset past it.</summary>
-    public static SecsItem Decode(ReadOnlySpan<byte> bytes, ref int offset)
+    byte formatByte= (byte)(((byte)Format <<2 )| lengthBytes);
+    stream.WriteByte(formatByte);
+    if (lengthBytes == 3) stream.WriteByte((byte)(streamlength >> 16));
+    if (lengthBytes >= 2) stream.WriteByte((byte)(streamlength >> 8));
+    stream.WriteByte((byte)streamlength);
+    stream.Write(databytes);
+    //write the itemns in order in stream
+    foreach(var item in Items)
     {
-        if (offset >= bytes.Length) throw new FormatException("Item header missing.");
-        byte header = bytes[offset++];
-        var format = (SecsFormat)(header >> 2);
-        int lengthBytes = header & 0b11;
-        if (lengthBytes == 0 || offset + lengthBytes > bytes.Length) throw new FormatException("Bad item length.");
-        int length = 0;
-        for (int i = 0; i < lengthBytes; i++) length = (length << 8) | bytes[offset++];
+        item.HandWrittenEncode(stream);    
+    }
+    //nice all tests passing!
+    //
 
-        if (format == SecsFormat.List)
+}
+//ref lets the inner decode move the callers index s.t. the callers index 
+public static SecsItem Decode(ReadOnlySpan<byte> bytes,  ref int index )
+{
+    //error handling for format byte
+    if (index >= bytes.Length) throw new FormatException("No format byte.");
+    byte formatByte= bytes[index];
+    index +=1;
+    
+    //Shift right two keeps the top six bits to get the type 
+    var formatCode= (SecsFormat)(formatByte >>2);
+    
+    //AND three  the bottom twoto get the length.
+    var lengthBytes= formatByte & 3;
+    //error handling forlength byte
+    if (lengthBytes == 0 || index + lengthBytes > bytes.Length) throw new FormatException("Length bytes missing.");
+    var length= 0;
+    for (int i= 0; i < lengthBytes ; i++)
+    {
+        //and 8 to get bacl og length and or with the byte at the current index 
+        length = (length<<8) | bytes[index];
+        index +=1;
+    }
+   
+//case for lists
+if(formatCode == SecsFormat.List)
         {
             var items = new SecsItem[length];
-            for (int i = 0; i < length; i++) items[i] = Decode(bytes, ref offset);
-            return new SecsItem(format, items, Array.Empty<byte>());
+            for (int i = 0; i < length; i++)
+            {
+             //call decode once per child recursicely   
+              items[i] = Decode(bytes, ref index);  
+            } 
+            return new SecsItem(formatCode, items, Array.Empty<byte>());
         }
-        if (!Enum.IsDefined(format)) throw new FormatException($"Unsupported item format {(byte)format:X2}.");
-        if (offset + length > bytes.Length) throw new FormatException("Item data runs past the message.");
-        var data = bytes.Slice(offset, length).ToArray();
-        offset += length;
-        return new SecsItem(format, Array.Empty<SecsItem>(), data);
-    }
+
+
+
+    //error handling for indexing
+    if (index + length > bytes.Length) throw new FormatException("Data is cut short.");
+    //build the SecsItem to return here
+    var data = bytes.Slice(index, length).ToArray();
+    index += length;
+
+
+    return new SecsItem(formatCode, Array.Empty<SecsItem>(), data);
+
+}
+    // void EncodeTo(MemoryStream stream)
+    // {
+    //     int length = Format == SecsFormat.List ? Items.Count : Data.Length;
+    //     int lengthBytes = length <= 0xFF ? 1 : length <= 0xFFFF ? 2 : 3;
+    //     stream.WriteByte((byte)(((byte)Format << 2) | lengthBytes));
+    //     for (int i = lengthBytes - 1; i >= 0; i--) stream.WriteByte((byte)(length >> (8 * i)));
+    //     if (Format == SecsFormat.List)
+    //         foreach (var item in Items) item.EncodeTo(stream);
+    //     else
+    //         stream.Write(Data);
+    // }
+
+    /// <summary>Decodes one item starting at <paramref name="offset"/> and moves the offset past it.</summary>
+    // public static SecsItem Decode(ReadOnlySpan<byte> bytes, ref int offset)
+    // {
+    //     if (offset >= bytes.Length) throw new FormatException("Item header missing.");
+    //     byte header = bytes[offset++];
+    //     var format = (SecsFormat)(header >> 2);
+    //     int lengthBytes = header & 0b11;
+    //     if (lengthBytes == 0 || offset + lengthBytes > bytes.Length) throw new FormatException("Bad item length.");
+    //     int length = 0;
+    //     for (int i = 0; i < lengthBytes; i++) length = (length << 8) | bytes[offset++];
+
+    //     if (format == SecsFormat.List)
+    //     {
+    //         var items = new SecsItem[length];
+    //         for (int i = 0; i < length; i++) items[i] = Decode(bytes, ref offset);
+    //         return new SecsItem(format, items, Array.Empty<byte>());
+    //     }
+    //     if (!Enum.IsDefined(format)) throw new FormatException($"Unsupported item format {(byte)format:X2}.");
+    //     if (offset + length > bytes.Length) throw new FormatException("Item data runs past the message.");
+    //     var data = bytes.Slice(offset, length).ToArray();
+    //     offset += length;
+    //     return new SecsItem(format, Array.Empty<SecsItem>(), data);
+    // }
 
     public static SecsItem Decode(ReadOnlySpan<byte> bytes)
     {
