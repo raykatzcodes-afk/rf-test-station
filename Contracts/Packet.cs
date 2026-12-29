@@ -40,15 +40,48 @@ public static class Packet
     }
 
     /// <summary>CRC-16/CCITT-FALSE (poly 0x1021, start 0xFFFF) as 4 upper-case hex digits.</summary>
-    public static string Crc16(string text)
+    // public static string Crc16(string text)
+    // {
+    //     ushort crc = 0xFFFF;
+    //     foreach (byte b in Encoding.ASCII.GetBytes(text))
+    //     {
+    //         crc ^= (ushort)(b << 8);
+    //         for (int i = 0; i < 8; i++)
+    //             crc = (crc & 0x8000) != 0 ? (ushort)((crc << 1) ^ 0x1021) : (ushort)(crc << 1);
+    //     }
+    //     return crc.ToString("X4");
+    // }
+    //Handwritten for learning
+    //crc is a 16 bit fingerprint that bad packets... sender adds it to the end
+    //The receiver works it out again, and check for match
+
+    public static string Crc16(string receivedText)
     {
-        ushort crc = 0xFFFF;
-        foreach (byte b in Encoding.ASCII.GetBytes(text))
+        ushort crc= 0xFFFF;
+        foreach(byte b in Encoding.ASCII.GetBytes(receivedText))
         {
-            crc ^= (ushort)(b << 8);
-            for (int i = 0; i < 8; i++)
-                crc = (crc & 0x8000) != 0 ? (ushort)((crc << 1) ^ 0x1021) : (ushort)(crc << 1);
+            // the shift to get it back to 16 bits, goes to 32 and Ushort quietly turns it into a 32 bit int
+            ushort shifted = (ushort)(b << 8);
+            //cast and xor with the shifted 
+            crc = (ushort)(crc ^ shifted);
+            //inner loop run 8 times to 
+            for(int i=0; i<8;i++)
+            {
+
+
+                //check top bit before shift, if 1 XOR with crc 1021 otherwise only shift
+                //0x8000 in binary i 1 +fifteen 0's so all spots get wiped to 0
+                bool topBit = (crc & 0x8000) != 0;
+                //this needs to be after check or you lose the bit before calculations
+                crc= (ushort)(crc<<1);
+                if(topBit)
+                {
+                    crc= (ushort)(crc ^ 0x1021);
+                }
+            }
         }
-        return crc.ToString("X4");
-    }
+
+
+            return crc.ToString("X4");
+    } 
 }
