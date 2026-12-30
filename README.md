@@ -30,6 +30,10 @@ work. Claude wrote the tests, the decoder's three checks for damaged messages, a
 the state machine to `SlotState.cs`. In the parts I rewrote, the earlier version stays as comments so you
 can compare. This table changes as I do more.
 
+Each part is tested in `GenericTester.Tests/`: the encoder and decoder in `SecsGemTests.cs`, the checksum in
+`PacketTests.cs`, the frame reader in `FrameReaderTests.cs`, and the state machine in `SlotStateMachineTests.cs`.
+Running them after each step showed what was still wrong. Run them all with `dotnet test`.
+
 The product, its limits, the serial protocol and all the data are invented for this project. Slots, test
 sequences and an MES are common to most manufacturing test systems, including ones I've worked on.
 
