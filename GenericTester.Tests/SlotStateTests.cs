@@ -56,6 +56,24 @@ public sealed class SlotStateTests : IDisposable
         Assert.Contains("Filter insertion loss too high", slot.Log);
     }
 
+    [Theory]
+    [InlineData(DeviceFault.None)]
+    [InlineData(DeviceFault.FilterLossy)]   // a bad unit is not a problem with the slot
+    public async Task A_run_takes_the_slot_through_setup_and_running_and_back_to_idle(DeviceFault fault)
+    {
+        await slot.Run(Order(Stage.EOL, fault));
+        Assert.Equal([SlotPhase.Idle, SlotPhase.Setup, SlotPhase.Running, SlotPhase.Idle], slot.Machine.EventLog);
+    }
+
+    [Fact]
+    public async Task A_station_fault_leaves_the_slot_in_alarm_until_the_next_run()
+    {
+        await slot.Run(Order(Stage.PCBA, product: "NOPE"));
+        Assert.Equal(SlotPhase.Alarm, slot.Machine.State);
+        await slot.Run(Order(Stage.PCBA));
+        Assert.Equal([SlotPhase.Idle, SlotPhase.Setup, SlotPhase.Alarm, SlotPhase.Idle, SlotPhase.Setup, SlotPhase.Running, SlotPhase.Idle], slot.Machine.EventLog);
+    }
+
     [Fact]
     public async Task The_operator_is_told_when_the_MES_did_not_store_the_result()
     {
