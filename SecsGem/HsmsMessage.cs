@@ -60,26 +60,92 @@ public sealed record HsmsMessage(ushort SessionId, byte Stream, byte Function, b
     }
 
     /// <summary>Reads one whole message from the stream. Null when the other side closed the connection.</summary>
-    public static async Task<HsmsMessage?> ReadAsync(Stream stream, CancellationToken cancellationToken = default)
+    // public static async Task<HsmsMessage?> ReadAsync(Stream stream, CancellationToken cancellationToken = default)
+    // {
+    //     var lengthBytes = new byte[4];
+    //     if (!await ReadFrameBytesAsync(stream, lengthBytes, cancellationToken)) return null;
+    //     uint length = BinaryPrimitives.ReadUInt32BigEndian(lengthBytes);
+    //     if (length < HeaderLength || length > MaxLength) throw new FormatException("Bad HSMS message length " + length + ".");
+    //     var rest = new byte[length];
+    //     if (!await ReadFrameBytesAsync(stream, rest, cancellationToken)) return null;
+    //     return Parse(rest);
+    // }
+
+//hsms standard -> big endian 4 byte length 32 bit number for message size
+//static because it doesnt belong to an object, it gets everything it needs to create the HSMS message
+public static async Task<HsmsMessage?> ReadAsync(Stream stream, CancellationToken cancellationToken= default)
+{
+    var lengthFromBytes = new byte[4];
+    //failure escape for async method
+    if (!await ReadFrameBytesAsync(stream,lengthFromBytes,cancellationToken ))
     {
-        var lengthBytes = new byte[4];
-        if (!await ReadExactAsync(stream, lengthBytes, cancellationToken)) return null;
-        uint length = BinaryPrimitives.ReadUInt32BigEndian(lengthBytes);
-        if (length < HeaderLength || length > MaxLength) throw new FormatException("Bad HSMS message length " + length + ".");
-        var rest = new byte[length];
-        if (!await ReadExactAsync(stream, rest, cancellationToken)) return null;
-        return Parse(rest);
+        return null;
+    }
+    int length = 0;
+    foreach(byte b in lengthFromBytes)
+    {
+        //the or here just touches b's bits and length is updated, no arithmetic
+    length = (length << 8)|b;
     }
 
-    static async Task<bool> ReadExactAsync(Stream stream, byte[] buffer, CancellationToken cancellationToken)
+    //ensure the buffer index is good
+    // throw a FormatException if length is below HeaderLength, which is 10, or above MaxLength, about a million
+    if(length< HeaderLength || length > MaxLength)
     {
-        int read = 0;
-        while (read < buffer.Length)
+        //fancy string interpolation cause I can
+        throw new FormatException($"Bad HSMS message length: {length} Header length: {HeaderLength} MaxLength: {MaxLength} .");
+    }
+    //frame the rest of the buffer now that we know the length need to check lenght though ^^
+    var remainingBuffer = new byte[length];
+    if(!await ReadFrameBytesAsync(stream, remainingBuffer, cancellationToken))
+    {
+        return null;
+    }
+    //parse te remainder and return because we know its good, b/c indexing and Framing
+    return Parse(remainingBuffer);
+
+
+}
+
+
+
+
+
+    // static async Task<bool> ReadExactAsync(Stream stream, byte[] buffer, CancellationToken cancellationToken)
+    // {
+    //     int read = 0;
+    //     while (read < buffer.Length)
+    //     {
+    //         int n = await stream.ReadAsync(buffer.AsMemory(read), cancellationToken);
+    //         if (n == 0) return false;
+    //         read += n;
+    //     }
+    //     return true;
+    // }
+
+    //we need an async task so we can do work while we wait on network packets
+    //need to keep track of where we are in the buffer in the event of computing data before buffer full
+    //frame reader controls this and converts streams of random data into "framed packets"
+    //we return a bool becausae true means we filled a buffer, false means we closed the connection and nothing is coming
+    static async Task<bool> ReadFrameBytesAsync(Stream dataStream, byte[] buffer, CancellationToken cancellationToken)
+    {
+        //count for buffer index
+        var count= 0;
+        while (count< buffer.Length)
         {
-            int n = await stream.ReadAsync(buffer.AsMemory(read), cancellationToken);
-            if (n == 0) return false;
-            read += n;
-        }
-        return true;
+            //AsMemory wraps your byte array as a Memory, which is a view onto part of it without copying anything.
+            //Read Async -> hand it a slice of memory and a cancellation token, it waits for some bytes to arrive, 
+            //copies up to that many in, and returns how many it actually got
+            int n = await dataStream.ReadAsync(buffer.AsMemory(count), cancellationToken);
+            if(n ==0) 
+            {
+                return false;
+            }
+            //add n to count because its the offset, once offset == buffer length its full and return
+            count += n;
+           
+
+        } 
+         return true;
     }
 }
