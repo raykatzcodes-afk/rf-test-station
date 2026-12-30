@@ -39,7 +39,8 @@ public sealed class SlotState : IRunObserver
     public bool Enabled { get; set; }
     /// <summary>Live measurement from this slot's supply.</summary>
     public LiveFeed Live { get; }
-
+        ///adding pointer to my own hand written state machine
+    public SlotStateMachine Machine { get; } = new();
     public bool Running { get; private set; }
     public Outcome? LastOutcome { get; private set; }
     public string FailureCode { get; private set; } = "";
@@ -76,6 +77,10 @@ public sealed class SlotState : IRunObserver
         {
             clock.Stop();
             cancel = null;
+            //have my state machine handle faults otherwise finish
+            bool stationProblem = LastOutcome == Outcome.Faulted || FailureCode == FailureCodes.SelfTest;
+            Machine.Handle(stationProblem ? SlotStateEvent.Fault : SlotStateEvent.Finish);
+            
             Running = false;
             Volatile.Write(ref busy, 0);
             Changed?.Invoke();
@@ -101,6 +106,9 @@ public sealed class SlotState : IRunObserver
         (LastOutcome, FailureCode, LabelImage, StepsDone, StepsPlanned) = (null, "", "", 0, 1);
         Readings = new Readings();
         cancel = cancelling;
+        //Calling my state machine "machine"
+        Machine.Handle(SlotStateEvent.Reset);
+        Machine.Handle(SlotStateEvent.Load);
         Running = true;
         clock.Restart();
         Changed?.Invoke();
@@ -124,6 +132,8 @@ public sealed class SlotState : IRunObserver
         }
 
         await station.Gem.ReportTestStarted(SlotNumber, order.Stage.ToString());
+        //have my state machine handle the start of the slot state
+        Machine.Handle(SlotStateEvent.Start);
         var verdict = await TestRunner.Run(plan, context, this, cancellationToken);
         clock.Stop();
         FailureCode = verdict.FailureCode;
