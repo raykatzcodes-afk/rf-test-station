@@ -18,11 +18,12 @@ know well myself.
 
 | Part | Status |
 |---|---|
-| SECS-II encoder (`SecsGem/SecsItem.cs`) | Rewritten by hand |
-| SECS-II decoder (`SecsGem/SecsItem.cs`) | Rewritten by hand |
-| Packet checksum, CRC-16 (`Contracts/Packet.cs`) | Rewritten by hand |
-| HSMS frame reader (`SecsGem/HsmsMessage.cs`) | Rewritten by hand |
-| Slot state machine (`SecsGem/SlotStateMachine.cs`) | New, written by hand |
+| SECS-II encoder (`SecsGem/SecsItem.cs`) | Written by hand |
+| SECS-II decoder (`SecsGem/SecsItem.cs`) | Written by hand |
+| Packet checksum, CRC-16 (`Contracts/Packet.cs`) | Written by hand |
+| HSMS frame reader (`SecsGem/HsmsMessage.cs`) | Written by hand |
+| Slot state machine (`SecsGem/SlotStateMachine.cs`) | Written by hand |
+| Circular buffer for the live readings | In progress, by hand |
 | MariaDB: next schema changes, queries and reports | Next, by hand |
 | Everything else | AI-assisted testing environment |
 
