@@ -23,7 +23,7 @@ know well myself.
 | HSMS frame reader (`SecsGem/HsmsMessage.cs`) | Rewritten by hand |
 | Slot state machine (`SecsGem/SlotStateMachine.cs`) | New, written by hand |
 | MariaDB: next schema changes, queries and reports | Next, by hand |
-| Everything else | AI-assisted first version |
+| Everything else | AI-assisted testing environment |
 
 I made this project with an AI assistant, and I typed the parts marked "by hand" myself. Where I rewrote
 something, the earlier version stays as comments so you can compare. This table changes as I do more.
