@@ -18,14 +18,37 @@ know well myself.
 
 | Part | Status |
 |---|---|
+| SECS-II encoder and decoder (`SecsGem/SecsItem.cs`) | Rewritten by hand |
+| Packet checksum, CRC-16 (`Contracts/Packet.cs`) | Rewritten by hand |
+| HSMS frame reader (`SecsGem/HsmsMessage.cs`) | Rewritten by hand |
+| Slot state machine (`SecsGem/SlotStateMachine.cs`) | New, written by hand |
 | MariaDB: next schema changes, queries and reports | Next, by hand |
-| SECS-II message encoding (`SecsGem/SecsItem.cs`) | Next, by hand |
 | Everything else | AI-assisted first version |
 
-Written by hand so far: nothing yet. This table changes as that does.
+"By hand" means I typed the code with Claude coaching me: explaining ideas, showing syntax and checking my
+work. Claude wrote the tests, the decoder's three checks for damaged messages, and the lines that connect
+the state machine to `SlotState.cs`. In the parts I rewrote, the earlier version stays as comments so you
+can compare. This table changes as I do more.
+
+Each part is tested in `GenericTester.Tests/`: the encoder and decoder in `SecsGemTests.cs`, the checksum in
+`PacketTests.cs`, the frame reader in `FrameReaderTests.cs`, and the state machine in `SlotStateMachineTests.cs`.
+Running them after each step showed what was still wrong. Run them all with `dotnet test`.
 
 The product, its limits, the serial protocol and all the data are invented for this project. Slots, test
 sequences and an MES are common to most manufacturing test systems, including ones I've worked on.
+
+## What I learned writing these parts by hand
+
+- **Encoder and decoder:** The bytes made sense once I saw them in binary and hex side by side. A list can
+  hold more lists, so the method calls itself.
+- **CRC checksum:** Order matters. You have to check the top bit *before* you shift, because the shift throws
+  it away. Testing against a published value (`29B1`) showed me when I was wrong.
+- **Frame reader:** One read from the network doesn't always give you the whole message. Read the length
+  first, then keep reading until it's all there.
+- **State machine:** The state and the event decide the next move together. I started with `if` statements,
+  then switched to a table: seven allowed moves, and anything else is refused.
+- **Logging:** I first logged each state as I left it, then realized the last one would never be recorded.
+  Now I log the state I just moved into.
 
 ## What it does
 
