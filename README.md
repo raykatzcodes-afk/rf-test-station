@@ -18,7 +18,8 @@ know well myself.
 
 | Part | Status |
 |---|---|
-| SECS-II encoder and decoder (`SecsGem/SecsItem.cs`) | Rewritten by hand |
+| SECS-II encoder (`SecsGem/SecsItem.cs`) | Rewritten by hand |
+| SECS-II decoder (`SecsGem/SecsItem.cs`) | Rewritten by hand |
 | Packet checksum, CRC-16 (`Contracts/Packet.cs`) | Rewritten by hand |
 | HSMS frame reader (`SecsGem/HsmsMessage.cs`) | Rewritten by hand |
 | Slot state machine (`SecsGem/SlotStateMachine.cs`) | New, written by hand |
