@@ -25,10 +25,8 @@ know well myself.
 | MariaDB: next schema changes, queries and reports | Next, by hand |
 | Everything else | AI-assisted first version |
 
-"By hand" means I typed the code with Claude coaching me: explaining ideas, showing syntax and checking my
-work. Claude wrote the tests, the decoder's three checks for damaged messages, and the lines that connect
-the state machine to `SlotState.cs`. In the parts I rewrote, the earlier version stays as comments so you
-can compare. This table changes as I do more.
+I made this project with an AI assistant, and I typed the parts marked "by hand" myself. Where I rewrote
+something, the earlier version stays as comments so you can compare. This table changes as I do more.
 
 Each part is tested in `GenericTester.Tests/`: the encoder and decoder in `SecsGemTests.cs`, the checksum in
 `PacketTests.cs`, the frame reader in `FrameReaderTests.cs`, and the state machine in `SlotStateMachineTests.cs`.
